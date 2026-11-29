@@ -2,6 +2,7 @@ package server
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -124,60 +125,60 @@ func (s *Server) handleUpload(line string, conn net.Conn, r *bufio.Reader) (int,
 
 	// Join the rest so names with spaces work (legacy took parts[2] only).
 	filename := filepath.Base(strings.TrimSpace(strings.Join(parts[2:], " ")))
-	if filename == "" || filename == "." || filename == "/" {
+	if !filepath.IsLocal(filename) || filename == "." || strings.ContainsAny(filename, `/\`) {
 		_ = sendLine(conn, "ERROR invalid_upload_command")
-		return StatusProtocol, "empty filename in /upload", false
+		return StatusProtocol, "invalid filename in /upload", false
 	}
 
-	saveDir := ""
-	if store, _ := s.backends(); store != nil {
-		saveDir = store.ReceivedDir()
-	}
-	if saveDir == "" {
+	store, cat := s.backends()
+	if store == nil {
 		_ = sendLine(conn, "ERROR: Failed to obtain directory this side, to store the file to receive")
 		return StatusStorage, "received folder unavailable (storage not initialized)", false
 	}
-	if err := os.MkdirAll(saveDir, 0o755); err != nil {
-		_ = sendLine(conn, "ERROR: Failed to obtain directory this side, to store the file to receive")
-		return StatusStorage, fmt.Sprintf("received folder unavailable: %v", err), false
+	saveDir := store.ReceivedDir()
+	part, err := os.CreateTemp(saveDir, ".upload-*.part")
+	if err != nil {
+		_ = sendLine(conn, "ERROR write_failed")
+		return StatusStorage, fmt.Sprintf("cannot stage upload: %v", err), false
 	}
-	finalPath := filepath.Join(saveDir, filename)
-	partPath := finalPath + ".part"
+	partPath := part.Name()
+	defer os.Remove(partPath)
 
 	if _, err := fmt.Fprint(conn, "READY"); err != nil {
+		part.Close()
 		return StatusProtocol, fmt.Sprintf(
 			"failed to send READY for upload of %q: %v (phone likely asleep/disconnected — it can retry on reconnect)",
 			filename, err), true
 	}
 
-	received, werr := recvExact(r, conn, partPath, filesize)
+	received, werr := recvExact(r, conn, part, filesize)
+	werr = errors.Join(werr, part.Close())
 	if werr != nil {
-		_ = os.Remove(partPath)
 		fatal := sendLine(conn, "ERROR write_failed") != nil
 		return StatusStorage, fmt.Sprintf("write failed for %q: %v", filename, werr), fatal
 	}
 	if received != filesize {
-		_ = os.Remove(partPath)
 		fatal := sendLine(conn, "ERROR upload_incomplete") != nil
 		return StatusProtocol, fmt.Sprintf("upload incomplete for %q (%d/%d bytes)", filename, received, filesize), fatal
 	}
-	if err := os.Rename(partPath, finalPath); err != nil {
-		_ = os.Remove(partPath)
-		fatal := sendLine(conn, "ERROR write_failed") != nil
-		return StatusStorage, fmt.Sprintf("write failed for %q: %v", filename, err), fatal
+	finalPath, prior, err := store.PlaceFile(saveDir, filepath.Base(partPath), filename)
+	if prior != nil && cat != nil {
+		if cerr := cat.MovePath(prior.From, prior.To); cerr != nil {
+			s.logf(fmt.Sprintf("[CATALOG] Could not retarget %s: %v", prior.From, cerr))
+		}
 	}
-	// Auto-classify into images/ documents/ presentations/ under received/.
-	if store, _ := s.backends(); store != nil {
-		if moved, err := store.ClassifyAndMove(saveDir, filename); err == nil {
-			finalPath = moved
+	if err != nil {
+		fatal := sendLine(conn, "ERROR write_failed") != nil
+		return StatusStorage, fmt.Sprintf("cannot place %q: %v", filename, err), fatal
+	}
+	if cat != nil {
+		if _, err := cat.AddPath(finalPath); err != nil {
+			s.logf(fmt.Sprintf("[CATALOG] Saved %s but could not index it: %v", finalPath, err))
 		}
 	}
 	_ = sendLine(conn, "DONE")
 	s.addReceived(filesize)
-	if _, cat := s.backends(); cat != nil {
-		_, _ = cat.AddPath(finalPath)
-	}
-	return StatusUploadOK, filename, false
+	return StatusUploadOK, filepath.Base(finalPath), false
 }
 
 // streamFile sends FOUND <size>\n + bytes. Mirrors _stream_file.

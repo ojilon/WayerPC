@@ -57,15 +57,13 @@ func sendFile(conn net.Conn, filePath string) (int64, error) {
 	}
 }
 
-// recvExact reads exactly n bytes from r into a temp file at partPath.
+// recvExact reads exactly n bytes from r into an upload-specific temporary file.
 // The read deadline is refreshed per chunk received, so a slow-but-alive
 // upload survives; a stall longer than idleTimeout aborts it.
-func recvExact(r *bufio.Reader, conn net.Conn, partPath string, n int64) (int64, error) {
-	f, err := os.Create(partPath)
-	if err != nil {
-		return 0, err
-	}
-	defer f.Close()
+func recvExact(r *bufio.Reader, conn net.Conn, f *os.File, n int64) (int64, error) {
+	// A newline-less header used the short framing deadline. Give the first
+	// body byte the same idle window as every subsequent chunk.
+	_ = conn.SetReadDeadline(time.Now().Add(idleTimeout))
 	var received int64
 	buf := make([]byte, 32*1024)
 	for received < n {

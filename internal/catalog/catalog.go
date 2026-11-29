@@ -44,7 +44,7 @@ type Entry struct {
 	ImportedAt string  `json:"importedAt"`
 	Score      float64 `json:"score,omitempty"`
 	// Exists is filled by callers that stat the path (List leaves it false).
-	Exists bool `json:"exists,omitempty"`
+	Exists bool `json:"exists"`
 }
 
 // DB is a single-writer SQLite handle.
@@ -134,6 +134,31 @@ func (d *DB) AddFolder(root string) (added, skipped int, err error) {
 		return nil
 	})
 	return added, skipped, err
+}
+
+// MovePath follows a file moved by Organize. Never add an unregistered path;
+// if both paths were cataloged, the unique key collapses them to one row.
+func (d *DB) MovePath(oldPath, newPath string) error {
+	from, err := filepath.Abs(oldPath)
+	if err != nil {
+		return err
+	}
+	to, err := filepath.Abs(newPath)
+	if err != nil {
+		return err
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	_, err = d.sql.Exec(`UPDATE OR REPLACE imported_files SET path=?, name=? WHERE path=?`, to, filepath.Base(to), from)
+	return err
+}
+
+// Contains authorizes a preview of one exact registered path.
+func (d *DB) Contains(path string) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	var present int
+	return d.sql.QueryRow(`SELECT 1 FROM imported_files WHERE path=?`, path).Scan(&present) == nil
 }
 
 // Remove deletes a path. Returns rows removed.

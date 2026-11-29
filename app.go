@@ -6,12 +6,11 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
 	"time"
-	"os"
-	"path/filepath"
 
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 
@@ -392,51 +391,47 @@ func (a *App) CatalogRemove(path string) error {
 	return err
 }
 
-// ListReceived lists the top level of received/ (folders + files).
+// ListReceived and ListShared retain the original top-level listing API.
 func (a *App) ListReceived() []storage.FileInfo {
-	return a.listDir("received", "")
+	files, _ := a.ListFolder("received", "")
+	return files
 }
-
-// ListShared lists the top level of shared/.
 func (a *App) ListShared() []storage.FileInfo {
-	return a.listDir("shared", "")
+	files, _ := a.ListFolder("shared", "")
+	return files
 }
 
-// ListFolder lists immediate children of a subpath under received/ or shared/.
-// rel is relative to the root of which ("" = root). Used for folder navigation.
-func (a *App) ListFolder(which string, rel string) []storage.FileInfo {
-	return a.listDir(which, rel)
-}
-
-func (a *App) listDir(which string, rel string) []storage.FileInfo {
+// ListFolder lists immediate children under one specific managed root.
+func (a *App) ListFolder(which, rel string) ([]storage.FileInfo, error) {
 	a.mu.Lock()
 	store := a.store
 	a.mu.Unlock()
 	if store == nil {
-		return []storage.FileInfo{}
+		return []storage.FileInfo{}, nil
 	}
-	root := store.ReceivedDir()
-	if which == "shared" {
-		root = store.SharedDir()
-	}
-	dir := root
-	if rel != "" {
-		// Prevent path traversal.
-		clean := filepath.Clean(rel)
-		if clean == ".." || strings.HasPrefix(clean, ".."+string(os.PathSeparator)) {
-			return []storage.FileInfo{}
-		}
-		dir = filepath.Join(root, clean)
-		// Ensure we stayed under root.
-		if !strings.HasPrefix(dir, root) {
-			return []storage.FileInfo{}
-		}
-	}
-	files, _ := store.ListDir(dir)
+	files, err := store.ListFolder(which, rel)
 	if files == nil {
-		return []storage.FileInfo{}
+		files = []storage.FileInfo{}
 	}
-	return files
+	return files, err
+}
+
+// GetFilePreview accepts a root-relative item, or an exact cataloged path for
+// the catalog segment. Never hand a file:// URL or an arbitrary file to JS.
+func (a *App) GetFilePreview(which, item string) storage.Preview {
+	a.mu.Lock()
+	store, cat := a.store, a.cat
+	a.mu.Unlock()
+	if which == "catalog" {
+		if cat != nil && cat.Contains(item) {
+			return storage.CatalogPreview(item)
+		}
+		return storage.Preview{}
+	}
+	if store == nil {
+		return storage.Preview{}
+	}
+	return store.PreviewItem(which, item)
 }
 
 // OrganizeReceived moves loose files in received/ into images/, documents/, presentations/.
@@ -451,7 +446,7 @@ func (a *App) OrganizeShared() (storage.OrganizeResult, error) {
 
 func (a *App) organize(which string) (storage.OrganizeResult, error) {
 	a.mu.Lock()
-	store := a.store
+	store, cat := a.store, a.cat
 	a.mu.Unlock()
 	if store == nil {
 		return storage.OrganizeResult{}, fmt.Errorf("storage not initialized")
@@ -461,9 +456,14 @@ func (a *App) organize(which string) (storage.OrganizeResult, error) {
 		dir = store.SharedDir()
 	}
 	res, err := store.OrganizeDir(dir)
-	if err == nil && res.Moved > 0 {
+	if cat != nil {
+		for _, change := range res.Changes {
+			err = errors.Join(err, cat.MovePath(change.From, change.To))
+		}
+	}
+	if len(res.Changes) > 0 {
 		a.emit("catalog-changed")
-		a.logf(fmt.Sprintf("[ORGANIZE] %s: moved %d, skipped %d", which, res.Moved, res.Skipped))
+		a.logf(fmt.Sprintf("[ORGANIZE] %s: moved %d, duplicates merged %d, skipped %d", which, res.Moved, res.Duplicates, res.Skipped))
 	}
 	return res, err
 }

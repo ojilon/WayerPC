@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96" viewBox="0 0 96 96">
+  <title>WayerPC — Relay Fold</title>
+  <defs>
+    <linearGradient id="slate" x2="0.85" y2="1">
+      <stop stop-color="#3b4240"/><stop offset="1" stop-color="#1c2322"/>
+    </linearGradient>
+    <linearGradient id="copper" x2="0.3" y2="1">
+      <stop stop-color="#ffba88"/><stop offset="1" stop-color="#e98a58"/>
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="92" height="92" rx="19" fill="url(#slate)"/>
+  <!-- Overlapping faces share their ends, like one folded strip of paper. -->
+  <path fill="url(#copper)" d="M10 29h13l16 41H26z"/>
+  <path fill="#b96944" d="M26 70l16-41h13L39 70z"/>
+  <path fill="url(#copper)" d="M42 29h13l15 41H58z"/>
+  <path fill="#fff0d8" d="M58 70l13.5-34.5-7-2.7L84 18l4 24-6.5-2.6L70 70z"/>
+  <path fill="#e4ba98" d="m84 18 4 24-6.5-2.6z"/>
+</svg>

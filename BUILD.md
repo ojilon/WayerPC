@@ -8,7 +8,7 @@ The old Python/C++ implementation lives under `legacy/` for reference only.
 
 | Tool | Check | Notes |
 |------|-------|-------|
-| Go ≥ 1.23 | `go version` | backend + exe |
+| Go ≥ 1.27 | `go version` | backend + exe |
 | Node 20+ | `node --version` | Vite build |
 | pnpm | `pnpm.cmd --version` | see ExecutionPolicy note below |
 | Wails CLI v2 | `wails version` | `go install github.com/wailsapp/wails/v2/cmd/wails@latest` |
@@ -54,6 +54,21 @@ wails build -platform windows/amd64 -o WayerPC.exe
 # -> build/bin/WayerPC.exe
 .\build\bin\WayerPC.exe --version
 ```
+
+## Replacing the app icon
+
+`frontend/public/wayer-icon.svg` is the editable artwork used by the title bar,
+sidebar and browser tab. After changing it, run the following from the repo
+root with the [resvg CLI](https://github.com/linebender/resvg) on `PATH`:
+
+```sh
+go run scripts/make-icon.go
+```
+
+Commit the regenerated `build/appicon.png` (Wails / Linux window) and
+`build/windows/icon.ico` (Windows executable and NSIS installer/uninstaller)
+alongside the SVG. The PNG and multi-size ICO are checked in, so normal app
+and installer builds do **not** need resvg.
 
 ## Installer
 
