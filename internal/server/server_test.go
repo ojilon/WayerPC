@@ -66,7 +66,7 @@ func runCommand(t *testing.T, srv *Server, line string) (string, int, string) {
 		st, detail, fatal := srv.handleCommand(cmd, server, r)
 		done <- result{st, detail, fatal}
 	}()
-	if _, err := fmt.Fprint(client, line + "\n"); err != nil {
+	if _, err := fmt.Fprint(client, line+"\n"); err != nil {
 		t.Fatal(err)
 	}
 	out := readAll(client)
@@ -373,7 +373,7 @@ func TestUploadBinaryRoundTrip(t *testing.T) {
 	if !strings.Contains(out, "DONE") {
 		t.Fatalf("no DONE: %q", out)
 	}
-	saved, err := os.ReadFile(filepath.Join(store.ReceivedDir(), "greeting.txt"))
+	saved, err := os.ReadFile(filepath.Join(store.ReceivedDir(), storage.CatDocuments, "greeting.txt"))
 	if err != nil || string(saved) != body {
 		t.Fatalf("saved file mismatch: %q %v", saved, err)
 	}
@@ -486,5 +486,48 @@ func TestStartStopLiveSocket(t *testing.T) {
 	}
 	if srv.Snapshot().Running {
 		t.Fatal("still running after Stop")
+	}
+}
+
+func TestUploadRetryAndCollisionUseFinalCatalogPath(t *testing.T) {
+	srv, store, _ := testServer(t)
+	// Pre-category releases saved and registered uploads directly at the root.
+	old := seed(t, store.ReceivedDir(), "field note.TXT", "original")
+	if _, err := srv.cat.AddPath(old); err != nil {
+		t.Fatal(err)
+	}
+	for _, body := range []string{"original", "distinct", "distinct", "original"} {
+		out, status, detail, fatal := serveRaw(t, srv, func(c net.Conn) {
+			fmt.Fprintf(c, "/upload %d field note.TXT", len(body)) // Android sends no newline
+			ready := make([]byte, 5)
+			if _, err := io.ReadFull(c, ready); err != nil || string(ready) != "READY" {
+				t.Fatalf("READY: %q %v", ready, err)
+			}
+			if _, err := io.WriteString(c, body); err != nil {
+				t.Fatal(err)
+			}
+		})
+		if out != "DONE\n" || fatal || status != StatusUploadOK {
+			t.Fatalf("upload: %q %s %d", out, detail, status)
+		}
+	}
+	rows, err := srv.cat.List()
+	if err != nil || len(rows) != 2 {
+		t.Fatalf("catalog: %+v %v", rows, err)
+	}
+	for _, row := range rows {
+		if filepath.Dir(row.Path) != filepath.Join(store.ReceivedDir(), storage.CatDocuments) {
+			t.Fatalf("wrong path: %s", row.Path)
+		}
+	}
+	for name, body := range map[string]string{"field note.TXT": "original", "field note_1.TXT": "distinct"} {
+		out, st, _ := runCommand(t, srv, "/ask "+name)
+		if st != StatusAskOK || out != "FOUND 8\n"+body {
+			t.Fatalf("/ask %s: %q", name, out)
+		}
+	}
+	root, err := os.ReadDir(store.ReceivedDir())
+	if err != nil || len(root) != 1 || !root[0].IsDir() {
+		t.Fatalf("unexpected loose files: %v %v", root, err)
 	}
 }

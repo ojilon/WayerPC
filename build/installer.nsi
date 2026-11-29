@@ -43,6 +43,10 @@ VIAddVersionKey "ProductVersion" "${APP_VERSION}"
 VIAddVersionKey "FileDescription" "WayerPC — phone to PC transfer"
 VIAddVersionKey "LegalCopyright" "MIT"
 
+; Use the same artwork for setup, uninstall, and the app shortcuts.
+!define MUI_ICON "windows\icon.ico"
+!define MUI_UNICON "windows\icon.ico"
+
 ; ---- pages ----
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_LICENSE "..\LICENSE"
@@ -119,6 +123,8 @@ Section "WayerPC application (required)" SecApp
   WriteRegStr HKCU "Software\WayerPC" "Version" "${APP_VERSION}"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\WayerPC" \
     "DisplayName" "WayerPC ${APP_VERSION}"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\WayerPC" \
+    "DisplayIcon" '"$INSTDIR\bin\WayerPC.exe",0'
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\WayerPC" \
     "DisplayVersion" "${APP_VERSION}"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\WayerPC" \

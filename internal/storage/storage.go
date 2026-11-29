@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"sort"
+	"sync"
 	"time"
 )
 
@@ -31,7 +32,10 @@ const (
 )
 
 // Store is a rooted handle to a data root.
-type Store struct{ root string }
+type Store struct {
+	root      string
+	placement sync.Mutex // shared by manual organizing and completed uploads
+}
 
 // Init creates the tree and returns a Store rooted at dataRoot.
 func Init(dataRoot string) (*Store, error) {
@@ -74,8 +78,8 @@ type FileInfo struct {
 	IsDir   bool      `json:"isDir"`
 }
 
-// ListFiles walks dir (non-recursive top level first, then recursive) and
-// returns entries newest-first. Missing dir → empty list, nil error.
+// ListFiles walks dir recursively and returns every entry (dirs + files).
+// Missing dir → empty list, nil error. Prefer ListFolder for navigable UI views.
 func (s *Store) ListFiles(dir string) ([]FileInfo, error) {
 	st, err := os.Stat(dir)
 	if err != nil {
@@ -114,7 +118,7 @@ func (s *Store) ListFiles(dir string) ([]FileInfo, error) {
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].IsDir != out[j].IsDir {
-			return !out[i].IsDir // files before folders
+			return out[i].IsDir // folders first for tree-ish views
 		}
 		return out[i].Name < out[j].Name
 	})

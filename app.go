@@ -6,6 +6,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -390,32 +391,81 @@ func (a *App) CatalogRemove(path string) error {
 	return err
 }
 
-// ListReceived lists received/ newest-first.
+// ListReceived and ListShared retain the original top-level listing API.
 func (a *App) ListReceived() []storage.FileInfo {
-	return a.listDir("received")
+	files, _ := a.ListFolder("received", "")
+	return files
 }
-
-// ListShared lists shared/.
 func (a *App) ListShared() []storage.FileInfo {
-	return a.listDir("shared")
+	files, _ := a.ListFolder("shared", "")
+	return files
 }
 
-func (a *App) listDir(which string) []storage.FileInfo {
+// ListFolder lists immediate children under one specific managed root.
+func (a *App) ListFolder(which, rel string) ([]storage.FileInfo, error) {
 	a.mu.Lock()
 	store := a.store
 	a.mu.Unlock()
 	if store == nil {
-		return []storage.FileInfo{}
+		return []storage.FileInfo{}, nil
+	}
+	files, err := store.ListFolder(which, rel)
+	if files == nil {
+		files = []storage.FileInfo{}
+	}
+	return files, err
+}
+
+// GetFilePreview accepts a root-relative item, or an exact cataloged path for
+// the catalog segment. Never hand a file:// URL or an arbitrary file to JS.
+func (a *App) GetFilePreview(which, item string) storage.Preview {
+	a.mu.Lock()
+	store, cat := a.store, a.cat
+	a.mu.Unlock()
+	if which == "catalog" {
+		if cat != nil && cat.Contains(item) {
+			return storage.CatalogPreview(item)
+		}
+		return storage.Preview{}
+	}
+	if store == nil {
+		return storage.Preview{}
+	}
+	return store.PreviewItem(which, item)
+}
+
+// OrganizeReceived moves loose files in received/ into images/, documents/, presentations/.
+func (a *App) OrganizeReceived() (storage.OrganizeResult, error) {
+	return a.organize("received")
+}
+
+// OrganizeShared moves loose files in shared/ into the same category folders.
+func (a *App) OrganizeShared() (storage.OrganizeResult, error) {
+	return a.organize("shared")
+}
+
+func (a *App) organize(which string) (storage.OrganizeResult, error) {
+	a.mu.Lock()
+	store, cat := a.store, a.cat
+	a.mu.Unlock()
+	if store == nil {
+		return storage.OrganizeResult{}, fmt.Errorf("storage not initialized")
 	}
 	dir := store.ReceivedDir()
 	if which == "shared" {
 		dir = store.SharedDir()
 	}
-	files, _ := store.ListFiles(dir)
-	if files == nil {
-		return []storage.FileInfo{}
+	res, err := store.OrganizeDir(dir)
+	if cat != nil {
+		for _, change := range res.Changes {
+			err = errors.Join(err, cat.MovePath(change.From, change.To))
+		}
 	}
-	return files
+	if len(res.Changes) > 0 {
+		a.emit("catalog-changed")
+		a.logf(fmt.Sprintf("[ORGANIZE] %s: moved %d, duplicates merged %d, skipped %d", which, res.Moved, res.Duplicates, res.Skipped))
+	}
+	return res, err
 }
 
 // ---------- storage / settings ----------

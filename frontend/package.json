@@ -1,13 +1,14 @@
 {
   "name": "wayerpc-frontend",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "node ../scripts/sync-version.mjs && tsc --noEmit && vite build",
     "preview": "vite preview",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "node --test test/library.test.mjs"
   },
   "devDependencies": {
     "@types/node": "^26.6.4",

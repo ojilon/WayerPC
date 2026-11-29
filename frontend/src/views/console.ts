@@ -7,10 +7,10 @@ export function mountConsole(root: HTMLElement, ctx: Ctx): () => void {
     <section class="page">
       <header class="page-head">
         <div>
-          <h2>Console</h2>
-          <p class="muted">TCP link to the Android client + live activity.</p>
+          <div class="eyebrow">Connection monitor</div><h1>Console</h1>
+          <p class="muted">Monitor the local link to your phone and follow server activity.</p>
         </div>
-        <div class="row">
+        <div class="row head-actions">
           <button id="c-start" class="btn primary">Start server</button>
           <button id="c-stop" class="btn ghost">Stop</button>
         </div>
@@ -33,10 +33,10 @@ export function mountConsole(root: HTMLElement, ctx: Ctx): () => void {
         </div>
       </div>
       <div class="card logcard">
-        <div class="row between">
+        <div class="row between wrap">
           <b>Activity</b>
           <div class="row">
-            <input id="c-filter" class="input" placeholder="Filter log…" />
+            <input id="c-filter" class="input" aria-label="Filter activity log" placeholder="Filter log…" />
             <button id="c-pause" class="btn ghost sm">Pause</button>
             <button id="c-clear" class="btn ghost sm">Clear</button>
           </div>
@@ -64,6 +64,9 @@ export function mountConsole(root: HTMLElement, ctx: Ctx): () => void {
 
   const paint = (st: Status) => {
     const running = st.server?.running ?? false;
+    if (!logEl.isConnected) return;
+    $("c-start").toggleAttribute("disabled", running);
+    $("c-stop").toggleAttribute("disabled", !running);
     ($("c-dot") as HTMLElement).className = `dot ${running ? "on" : "off"}`;
     $("c-state").textContent = running ? "ONLINE" : "OFFLINE";
     $("c-state").className = `hero-state ${running ? "ok" : "bad"}`;

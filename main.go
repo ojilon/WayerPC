@@ -14,6 +14,7 @@ import (
 	"github.com/wailsapp/wails/v2"
 	"github.com/wailsapp/wails/v2/pkg/options"
 	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
+	"github.com/wailsapp/wails/v2/pkg/options/linux"
 	"github.com/wailsapp/wails/v2/pkg/options/windows"
 
 	"wayerpc/internal/version"
@@ -21,6 +22,9 @@ import (
 
 //go:embed all:frontend/dist
 var assets embed.FS
+
+//go:embed build/appicon.png
+var appIcon []byte
 
 func main() {
 	showVersion := flag.Bool("version", false, "print version and exit")
@@ -33,15 +37,15 @@ func main() {
 	app := NewApp()
 
 	err := wails.Run(&options.App{
-		Title:  "WayerPC",
-		Width:  1180,
-		Height: 720,
-		MinWidth:  960,
-		MinHeight: 600,
-		Frameless: true, // custom titlebar in frontend/src (frameless design)
+		Title:             "WayerPC",
+		Width:             1180,
+		Height:            720,
+		MinWidth:          960,
+		MinHeight:         600,
+		Frameless:         true, // custom titlebar in frontend/src (frameless design)
 		StartHidden:       false,
 		HideWindowOnClose: false,
-		BackgroundColour:  &options.RGBA{R: 15, G: 20, B: 25, A: 1},
+		BackgroundColour:  &options.RGBA{R: 252, G: 251, B: 248, A: 255},
 		AssetServer: &assetserver.Options{
 			Assets: assets,
 		},
@@ -50,10 +54,14 @@ func main() {
 		Bind: []any{
 			app,
 		},
+		Linux: &linux.Options{
+			Icon:             appIcon,
+			WebviewGpuPolicy: linux.WebviewGpuPolicyNever, // retain the Wails nil-options default
+		},
 		Windows: &windows.Options{
 			WebviewIsTransparent: false,
 			WindowIsTranslucent:  false,
-			Theme:                windows.Dark,
+			Theme:                windows.Light,
 		},
 	})
 	if err != nil {

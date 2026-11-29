@@ -76,6 +76,21 @@ export interface FileItem {
   isDir: boolean;
 }
 
+export interface Preview {
+  thumbnail?: string;
+  excerpt?: string;
+  sample?: string;
+  children?: string[];
+  count: number;
+  more?: boolean;
+}
+export type Segment = "received" | "shared" | "catalog";
+export interface OrganizeResult {
+  moved: number;
+  duplicates: number;
+  skipped: number;
+}
+
 export interface Ctx {
   toast: (msg: string) => void;
   confirm: (msg: string) => Promise<boolean>;
@@ -92,7 +107,8 @@ export function isWails(): boolean {
 
 async function call<T>(method: string, ...args: unknown[]): Promise<T> {
   const b = bound();
-  if (b && typeof b[method] === "function") {
+  if (b) {
+    if (typeof b[method] !== "function") throw new Error(`Desktop method unavailable: ${method}`);
     return (await b[method](...args)) as T;
   }
   const { mockCall } = await import("./dev-mock");
@@ -103,14 +119,17 @@ async function call<T>(method: string, ...args: unknown[]): Promise<T> {
 export function onEvent(event: string, cb: (data: any) => void): () => void {
   const rt = window.runtime;
   if (rt?.EventsOn) {
-    rt.EventsOn(event, cb);
-    return () => rt.EventsOff?.(event);
+    return rt.EventsOn(event, cb);
   }
   let off = () => {};
+  let cancelled = false;
   import("./dev-mock").then((m) => {
-    off = m.mockOn(event, cb);
+    if (!cancelled) off = m.mockOn(event, cb);
   });
-  return () => off();
+  return () => {
+    cancelled = true;
+    off();
+  };
 }
 
 export const api = {
@@ -128,6 +147,10 @@ export const api = {
   catalogRemove: (path: string) => call<void>("CatalogRemove", path),
   listReceived: () => call<FileItem[]>("ListReceived"),
   listShared: () => call<FileItem[]>("ListShared"),
+  listFolder: (which: "received" | "shared", rel: string) => call<FileItem[]>("ListFolder", which, rel),
+  preview: (which: Segment, item: string) => call<Preview>("GetFilePreview", which, item),
+  organizeReceived: () => call<OrganizeResult>("OrganizeReceived"),
+  organizeShared: () => call<OrganizeResult>("OrganizeShared"),
   getStorageInfo: () => call<StorageInfo>("GetStorageInfo"),
   setDataRoot: (root: string) => call<StorageInfo>("SetDataRoot", root),
   pickFolder: (title: string) => call<string>("PickFolder", title),
