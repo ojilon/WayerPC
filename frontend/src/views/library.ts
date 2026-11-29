@@ -1,5 +1,6 @@
 // Files view: Received ⇄ Imported catalog ⇄ Shared segments with sorting,
-// per-row Reveal, and catalog Remove. Refreshes on "catalog-changed".
+// folder navigation (double-click), Organize button, and catalog Remove.
+// Refreshes on "catalog-changed".
 import { api, fmtDate, fmtMB, onEvent, type CatalogEntry, type Ctx, type FileItem } from "../api";
 
 type Segment = "received" | "catalog" | "shared";
@@ -13,7 +14,10 @@ export function mountLibrary(root: HTMLElement, ctx: Ctx): () => void {
           <h2>Files</h2>
           <p class="muted">Uploads from the phone plus everything the catalog knows about.</p>
         </div>
-        <button id="f-refresh" class="btn ghost">Refresh</button>
+        <div class="row">
+          <button id="f-organize" class="btn ghost" title="Sort loose files into images / documents / presentations">Organize</button>
+          <button id="f-refresh" class="btn ghost">Refresh</button>
+        </div>
       </header>
       <div class="card">
         <div class="row between wrap">
@@ -30,23 +34,28 @@ export function mountLibrary(root: HTMLElement, ctx: Ctx): () => void {
             </select>
           </label>
         </div>
+        <div id="f-crumb" class="crumb muted small pad-top hidden"></div>
         <div id="f-hint" class="muted small pad-top"></div>
       </div>
-      <div class="card grow-card"><div id="f-list" class="results"></div></div>
+      <div class="card grow-card"><div id="f-list" class="results file-list"></div></div>
     </section>`;
 
   const $ = (id: string) => root.querySelector<HTMLElement>(`#${id}`)!;
   const list = $("f-list") as HTMLElement;
   const hint = $("f-hint") as HTMLElement;
+  const crumb = $("f-crumb") as HTMLElement;
+  const organizeBtn = $("f-organize") as HTMLButtonElement;
   let seg: Segment = "received";
   let sort: SortKey = "date";
+  /** Relative path under received/ or shared/ for folder navigation. */
+  let relPath = "";
 
-  const row = (title: string, sub: string, extra: string, missing: boolean) => {
+  const row = (title: string, sub: string, extra: string, missing: boolean, isDir = false) => {
     const el = document.createElement("div");
-    el.className = "file";
+    el.className = isDir ? "file file-dir" : "file";
     el.innerHTML = `
       <div class="file-main">
-        <div class="file-name">${escapeHtml(title)}${missing ? ' <span class="badge">missing on disk</span>' : ""}</div>
+        <div class="file-name">${isDir ? "📁 " : ""}${escapeHtml(title)}${missing ? ' <span class="badge">missing on disk</span>' : ""}</div>
         <div class="file-path muted small">${escapeHtml(sub)}</div>
         ${extra ? `<div class="muted small">${escapeHtml(extra)}</div>` : ""}
       </div>
@@ -66,9 +75,12 @@ export function mountLibrary(root: HTMLElement, ctx: Ctx): () => void {
   };
 
   const paintCatalog = async () => {
+    relPath = "";
+    crumb.classList.add("hidden");
+    organizeBtn.classList.add("hidden");
     const rows = await api.catalogList().catch(() => [] as CatalogEntry[]);
     const sorted = sortRows(
-      rows.map((r) => ({ title: r.name, sub: r.path, size: r.sizeBytes, date: r.importedAt, ref: r })),
+      rows.map((r) => ({ title: r.name, sub: r.path, size: r.sizeBytes, date: r.importedAt, ref: r, isDir: false })),
       sort,
     );
     hint.textContent = `${rows.length} imported path(s) — used by /ask on the phone`;
@@ -92,21 +104,66 @@ export function mountLibrary(root: HTMLElement, ctx: Ctx): () => void {
   };
 
   const paintFiles = async (which: "received" | "shared") => {
-    const files = await (which === "received" ? api.listReceived() : api.listShared()).catch(
-      () => [] as FileItem[],
-    );
-    const sorted = sortRows(
-      files
-        .filter((f) => !f.isDir)
-        .map((f) => ({ title: f.name, sub: f.path, size: f.size, date: f.modTime, ref: f })),
+    organizeBtn.classList.remove("hidden");
+    const files = await api.listFolder(which, relPath).catch(() => [] as FileItem[]);
+    const mapped = files.map((f) => ({
+      title: f.name,
+      sub: f.path,
+      size: f.size,
+      date: f.modTime,
+      ref: f,
+      isDir: f.isDir,
+    }));
+    const dirs = mapped.filter((r) => r.isDir);
+    const fileRows = sortRows(
+      mapped.filter((r) => !r.isDir),
       sort,
     );
-    hint.textContent = `${sorted.length} file(s) in ${which}/`;
+    const sorted = [...dirs, ...fileRows];
+
+    const label = relPath ? `${which}/${relPath}` : `${which}/`;
+    hint.textContent = `${sorted.length} item(s) in ${label}`;
+
+    // Breadcrumb
+    if (relPath) {
+      crumb.classList.remove("hidden");
+      const parts = relPath.split(/[/\\]/).filter(Boolean);
+      let acc = "";
+      const bits: string[] = [`<a href="#" data-rel="">${which}</a>`];
+      for (const p of parts) {
+        acc = acc ? `${acc}/${p}` : p;
+        bits.push(`<a href="#" data-rel="${escapeHtml(acc)}">${escapeHtml(p)}</a>`);
+      }
+      crumb.innerHTML = bits.join(" <span class=\"sep\">›</span> ");
+      crumb.querySelectorAll("a").forEach((a) => {
+        a.addEventListener("click", (e) => {
+          e.preventDefault();
+          relPath = (a as HTMLElement).dataset.rel || "";
+          paint();
+        });
+      });
+    } else {
+      crumb.classList.add("hidden");
+    }
+
     list.innerHTML = sorted.length === 0 ? `<div class="empty">Nothing here yet.</div>` : "";
     for (const r of sorted) {
-      const el = row(r.title, r.sub, `${fmtMB(r.size)} · ${fmtDate(r.date)}`, false);
+      const extra = r.isDir ? "folder" : `${fmtMB(r.size)} · ${fmtDate(r.date)}`;
+      const el = row(r.title, r.sub, extra, false, r.isDir);
       const acts = el.querySelector(".file-actions") as HTMLElement;
-      action(acts, "Reveal", () => api.reveal(r.ref.path).then(doneToast).catch(showErr));
+      if (r.isDir) {
+        action(acts, "Open", () => {
+          relPath = relPath ? `${relPath}/${r.title}` : r.title;
+          paint();
+        });
+        el.addEventListener("dblclick", () => {
+          relPath = relPath ? `${relPath}/${r.title}` : r.title;
+          paint();
+        });
+        el.style.cursor = "pointer";
+      } else {
+        action(acts, "Reveal", () => api.reveal(r.ref.path).then(doneToast).catch(showErr));
+      }
       list.appendChild(el);
     }
   };
@@ -127,6 +184,7 @@ export function mountLibrary(root: HTMLElement, ctx: Ctx): () => void {
       root.querySelectorAll(".seg button").forEach((x) => x.classList.remove("on"));
       b.classList.add("on");
       seg = b.dataset.seg as Segment;
+      relPath = "";
       paint();
     });
   });
@@ -135,6 +193,24 @@ export function mountLibrary(root: HTMLElement, ctx: Ctx): () => void {
     paint();
   });
   ($("f-refresh") as HTMLButtonElement).addEventListener("click", paint);
+
+  organizeBtn.addEventListener("click", async () => {
+    if (seg === "catalog") return;
+    organizeBtn.disabled = true;
+    try {
+      const res =
+        seg === "received"
+          ? await api.organizeReceived()
+          : await api.organizeShared();
+      ctx.toast(`Organized: moved ${res.moved}, skipped ${res.skipped}`);
+      relPath = "";
+      paint();
+    } catch (e) {
+      showErr(e);
+    } finally {
+      organizeBtn.disabled = false;
+    }
+  });
 
   const off = onEvent("catalog-changed", paint);
   paint();
