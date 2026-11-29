@@ -33,8 +33,8 @@ export type Icon = keyof typeof paths;
 export function icon(name: Icon, size = 16): string {
   return `<svg class="icon" aria-hidden="true" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${paths[name]}</svg>`;
 }
-export const mark =
-  '<svg aria-hidden="true" viewBox="0 0 42 32" fill="currentColor" class="brand-mark"><path d="m0 3 6 25h7L7 3zm12 0 6 25h7L19 3zm15 0-4 17 4 8L39 3z"/></svg>';
+// The same local artwork is the favicon and the source for native app icons.
+export const mark = `<img class="brand-mark" src="${import.meta.env.BASE_URL}wayer-icon.svg" width="40" height="40" alt="" draggable="false">`;
 export function esc(s: string): string {
   return s.replace(
     /[&<>"']/g,

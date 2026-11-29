@@ -31,8 +31,8 @@ code,.mono { font-family:var(--mono) }
 .tb-left,.tb-right { display:flex; align-items:center }
 .tb-left { gap:9px; font-size:11px; color:#444943 }
 .tb-left strong { font-weight:650 }
-.brand-mark { display:inline-block; flex:none; width:38px; height:32px }
-.tb-left .brand-mark { width:15px; height:14px; color:#555b53 }
+.brand-mark { display:block; flex:none; width:40px; height:auto }
+.tb-left .brand-mark { width:18px }
 .tb-context { border-left:1px solid #c6c9c0; padding-left:10px; color:#656a62 }
 .tb-right { height:100%; --wails-draggable:no-drag }
 .tb-right button { display:grid; place-items:center; height:100%; width:40px; color:#565a52 }
@@ -44,7 +44,6 @@ code,.mono { font-family:var(--mono) }
 .body { display:flex; height:calc(100% - 35px) }
 .sidebar { width:214px; flex:none; background:var(--rail); color:#d1d3ca; display:flex; flex-direction:column; padding:33px 16px 12px }
 .brand { display:flex; align-items:center; gap:10px; padding:0 8px 39px }
-.brand .brand-mark { color:#f5986b; width:39px; height:34px }
 .brand b { display:block; font-size:25px; font-weight:640; letter-spacing:-1.5px; line-height:1.06; color:#f9f8f2 }
 .brand b span { font-weight:420 }
 .brand small { display:block; font:8.5px var(--mono); letter-spacing:1.65px; margin-top:6px; color:#c0c4b9 }
