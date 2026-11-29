@@ -77,8 +77,27 @@ const handlers: Record<string, (...args: any[]) => any> = {
   CatalogAddPaths: () => ({ added: 1, skipped: 0 }),
   CatalogAddFolder: () => ({ added: 2, skipped: 0 }),
   CatalogRemove: () => undefined,
-  ListReceived: () => [mockFiles[1]],
+  ListReceived: () => [
+    { name: "images", path: "D:/projects/WayerPC/data/received/images", size: 0, modTime: new Date().toISOString(), isDir: true },
+    { name: "documents", path: "D:/projects/WayerPC/data/received/documents", size: 0, modTime: new Date().toISOString(), isDir: true },
+    { name: "presentations", path: "D:/projects/WayerPC/data/received/presentations", size: 0, modTime: new Date().toISOString(), isDir: true },
+    mockFiles[1],
+  ],
   ListShared: () => [],
+  ListFolder: (_which: string, rel: string) => {
+    if (!rel || rel === "") {
+      return handlers.ListReceived();
+    }
+    if (rel === "images" || rel.endsWith("/images") || rel.endsWith("\\images")) {
+      return [mockFiles[1]];
+    }
+    if (rel.includes("documents")) {
+      return [mockFiles[0], mockFiles[2]];
+    }
+    return [];
+  },
+  OrganizeReceived: () => ({ moved: 2, skipped: 0 }),
+  OrganizeShared: () => ({ moved: 0, skipped: 0 }),
   GetStorageInfo: (): StorageInfo => ({
     dataRoot: "D:/projects/WayerPC/data (mock)",
     installDir: "D:/projects/WayerPC",
