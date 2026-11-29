@@ -275,3 +275,125 @@ func RevealInExplorer(path string) error {
 		return exec.Command("xdg-open", dir).Start()
 	}
 }
+
+
+// Category subfolder names under received/ and shared/.
+const (
+	CatImages        = "images"
+	CatDocuments     = "documents"
+	CatPresentations = "presentations"
+)
+
+// categoryFor returns the target subfolder for a filename, or "" if unknown.
+func categoryFor(name string) string {
+	ext := strings.ToLower(filepath.Ext(name))
+	switch ext {
+	case ".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp", ".svg", ".heic", ".heif", ".tiff", ".tif", ".ico", ".raw", ".cr2", ".nef":
+		return CatImages
+	case ".pdf", ".doc", ".docx", ".txt", ".rtf", ".odt", ".md", ".csv", ".xls", ".xlsx", ".ods", ".epub", ".pages":
+		return CatDocuments
+	case ".ppt", ".pptx", ".odp", ".key":
+		return CatPresentations
+	default:
+		return ""
+	}
+}
+
+// OrganizeResult reports how many files were moved vs left alone.
+type OrganizeResult struct {
+	Moved   int `json:"moved"`
+	Skipped int `json:"skipped"`
+}
+
+// OrganizeDir moves loose files sitting directly in dir into category
+// subfolders (images/, documents/, presentations/). Already-categorized
+// files and unknown extensions are left untouched. Safe to call repeatedly.
+func (s *Store) OrganizeDir(dir string) (OrganizeResult, error) {
+	var res OrganizeResult
+	st, err := os.Stat(dir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return res, nil
+		}
+		return res, err
+	}
+	if !st.IsDir() {
+		return res, fmt.Errorf("storage: not a directory: %s", dir)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return res, err
+	}
+	for _, d := range entries {
+		if d.IsDir() {
+			continue
+		}
+		name := d.Name()
+		if name == "" || name[0] == '.' || strings.HasSuffix(name, ".part") {
+			res.Skipped++
+			continue
+		}
+		cat := categoryFor(name)
+		if cat == "" {
+			res.Skipped++
+			continue
+		}
+		destDir := filepath.Join(dir, cat)
+		if err := os.MkdirAll(destDir, 0o755); err != nil {
+			return res, fmt.Errorf("storage: mkdir %s: %w", destDir, err)
+		}
+		src := filepath.Join(dir, name)
+		dst := filepath.Join(destDir, name)
+		// Avoid clobbering an existing file with the same name.
+		if _, err := os.Stat(dst); err == nil {
+			dst = uniquePath(dst)
+		}
+		if err := os.Rename(src, dst); err != nil {
+			// Cross-device? fall back to copy+remove.
+			if cerr := copyFile(src, dst); cerr != nil {
+				res.Skipped++
+				continue
+			}
+			_ = os.Remove(src)
+		}
+		res.Moved++
+	}
+	return res, nil
+}
+
+// ClassifyAndMove places a single file that just landed in dir into the
+// right category subfolder. Returns the final path (possibly unchanged).
+func (s *Store) ClassifyAndMove(dir, filename string) (string, error) {
+	src := filepath.Join(dir, filename)
+	cat := categoryFor(filename)
+	if cat == "" {
+		return src, nil
+	}
+	destDir := filepath.Join(dir, cat)
+	if err := os.MkdirAll(destDir, 0o755); err != nil {
+		return src, err
+	}
+	dst := filepath.Join(destDir, filename)
+	if _, err := os.Stat(dst); err == nil {
+		dst = uniquePath(dst)
+	}
+	if err := os.Rename(src, dst); err != nil {
+		if cerr := copyFile(src, dst); cerr != nil {
+			return src, err
+		}
+		_ = os.Remove(src)
+	}
+	return dst, nil
+}
+
+func uniquePath(path string) string {
+	ext := filepath.Ext(path)
+	base := strings.TrimSuffix(path, ext)
+	for i := 1; i < 1000; i++ {
+		candidate := fmt.Sprintf("%s_%d%s", base, i, ext)
+		if _, err := os.Stat(candidate); os.IsNotExist(err) {
+			return candidate
+		}
+	}
+	return path
+}
