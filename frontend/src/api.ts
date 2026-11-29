@@ -128,6 +128,10 @@ export const api = {
   catalogRemove: (path: string) => call<void>("CatalogRemove", path),
   listReceived: () => call<FileItem[]>("ListReceived"),
   listShared: () => call<FileItem[]>("ListShared"),
+  listFolder: (which: "received" | "shared", rel: string) =>
+    call<FileItem[]>("ListFolder", which, rel),
+  organizeReceived: () => call<{ moved: number; skipped: number }>("OrganizeReceived"),
+  organizeShared: () => call<{ moved: number; skipped: number }>("OrganizeShared"),
   getStorageInfo: () => call<StorageInfo>("GetStorageInfo"),
   setDataRoot: (root: string) => call<StorageInfo>("SetDataRoot", root),
   pickFolder: (title: string) => call<string>("PickFolder", title),
