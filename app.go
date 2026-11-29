@@ -10,6 +10,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"os"
+	"path/filepath"
 
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 
@@ -390,32 +392,80 @@ func (a *App) CatalogRemove(path string) error {
 	return err
 }
 
-// ListReceived lists received/ newest-first.
+// ListReceived lists the top level of received/ (folders + files).
 func (a *App) ListReceived() []storage.FileInfo {
-	return a.listDir("received")
+	return a.listDir("received", "")
 }
 
-// ListShared lists shared/.
+// ListShared lists the top level of shared/.
 func (a *App) ListShared() []storage.FileInfo {
-	return a.listDir("shared")
+	return a.listDir("shared", "")
 }
 
-func (a *App) listDir(which string) []storage.FileInfo {
+// ListFolder lists immediate children of a subpath under received/ or shared/.
+// rel is relative to the root of which ("" = root). Used for folder navigation.
+func (a *App) ListFolder(which string, rel string) []storage.FileInfo {
+	return a.listDir(which, rel)
+}
+
+func (a *App) listDir(which string, rel string) []storage.FileInfo {
 	a.mu.Lock()
 	store := a.store
 	a.mu.Unlock()
 	if store == nil {
 		return []storage.FileInfo{}
 	}
-	dir := store.ReceivedDir()
+	root := store.ReceivedDir()
 	if which == "shared" {
-		dir = store.SharedDir()
+		root = store.SharedDir()
 	}
-	files, _ := store.ListFiles(dir)
+	dir := root
+	if rel != "" {
+		// Prevent path traversal.
+		clean := filepath.Clean(rel)
+		if clean == ".." || strings.HasPrefix(clean, ".."+string(os.PathSeparator)) {
+			return []storage.FileInfo{}
+		}
+		dir = filepath.Join(root, clean)
+		// Ensure we stayed under root.
+		if !strings.HasPrefix(dir, root) {
+			return []storage.FileInfo{}
+		}
+	}
+	files, _ := store.ListDir(dir)
 	if files == nil {
 		return []storage.FileInfo{}
 	}
 	return files
+}
+
+// OrganizeReceived moves loose files in received/ into images/, documents/, presentations/.
+func (a *App) OrganizeReceived() (storage.OrganizeResult, error) {
+	return a.organize("received")
+}
+
+// OrganizeShared moves loose files in shared/ into the same category folders.
+func (a *App) OrganizeShared() (storage.OrganizeResult, error) {
+	return a.organize("shared")
+}
+
+func (a *App) organize(which string) (storage.OrganizeResult, error) {
+	a.mu.Lock()
+	store := a.store
+	a.mu.Unlock()
+	if store == nil {
+		return storage.OrganizeResult{}, fmt.Errorf("storage not initialized")
+	}
+	dir := store.ReceivedDir()
+	if which == "shared" {
+		dir = store.SharedDir()
+	}
+	res, err := store.OrganizeDir(dir)
+	if err == nil && res.Moved > 0 {
+		a.emit("catalog-changed")
+		a.logf(fmt.Sprintf("[ORGANIZE] %s: moved %d, skipped %d", which, res.Moved, res.Skipped))
+	}
+	return res, err
 }
 
 // ---------- storage / settings ----------
