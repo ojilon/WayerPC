@@ -75,8 +75,8 @@ type FileInfo struct {
 	IsDir   bool      `json:"isDir"`
 }
 
-// ListFiles walks dir (non-recursive top level first, then recursive) and
-// returns entries newest-first. Missing dir → empty list, nil error.
+// ListFiles walks dir recursively and returns every entry (dirs + files).
+// Missing dir → empty list, nil error. Prefer ListDir for navigable UI views.
 func (s *Store) ListFiles(dir string) ([]FileInfo, error) {
 	st, err := os.Stat(dir)
 	if err != nil {
@@ -115,7 +115,53 @@ func (s *Store) ListFiles(dir string) ([]FileInfo, error) {
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].IsDir != out[j].IsDir {
-			return !out[i].IsDir // files before folders
+			return out[i].IsDir // folders first for tree-ish views
+		}
+		return out[i].Name < out[j].Name
+	})
+	return out, nil
+}
+
+// ListDir returns only the immediate children of dir (non-recursive).
+// Folders first, then files by name. Missing dir → empty list, nil error.
+func (s *Store) ListDir(dir string) ([]FileInfo, error) {
+	st, err := os.Stat(dir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	if !st.IsDir() {
+		return nil, fmt.Errorf("storage: not a directory: %s", dir)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	var out []FileInfo
+	for _, d := range entries {
+		name := d.Name()
+		if name == "" || name[0] == '.' {
+			continue // skip .gitkeep / hidden
+		}
+		p := filepath.Join(dir, name)
+		if d.IsDir() {
+			out = append(out, FileInfo{Name: name, Path: p, IsDir: true})
+			continue
+		}
+		info, err := d.Info()
+		if err != nil {
+			continue
+		}
+		out = append(out, FileInfo{
+			Name: name, Path: p,
+			Size: info.Size(), ModTime: info.ModTime(),
+		})
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].IsDir != out[j].IsDir {
+			return out[i].IsDir
 		}
 		return out[i].Name < out[j].Name
 	})
