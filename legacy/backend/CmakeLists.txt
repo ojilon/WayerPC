@@ -1,7 +1,0 @@
-cmake_minimum_required(VERSION 3.25)
-project(WayerPCNativeLegacy)
-message(FATAL_ERROR
-    "Run CMake from the repository root, not backend/:\n"
-    "  cmake -S .. -B ../build\n"
-    "  cmake --build ../build --config Release"
-)
