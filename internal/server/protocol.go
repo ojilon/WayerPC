@@ -166,6 +166,12 @@ func (s *Server) handleUpload(line string, conn net.Conn, r *bufio.Reader) (int,
 		fatal := sendLine(conn, "ERROR write_failed") != nil
 		return StatusStorage, fmt.Sprintf("write failed for %q: %v", filename, err), fatal
 	}
+	// Auto-classify into images/ documents/ presentations/ under received/.
+	if store, _ := s.backends(); store != nil {
+		if moved, err := store.ClassifyAndMove(saveDir, filename); err == nil {
+			finalPath = moved
+		}
+	}
 	_ = sendLine(conn, "DONE")
 	s.addReceived(filesize)
 	if _, cat := s.backends(); cat != nil {
