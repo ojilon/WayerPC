@@ -1,14 +1,14 @@
 // Settings view: version, storage locations (choose/relocate data root),
 // server address, and the first-run onboarding banner.
-import { api, fmtMB, type Ctx, type StorageInfo, type VersionInfo } from "../api";
+import { api, isWails, fmtMB, type Ctx, type StorageInfo, type VersionInfo } from "../api";
 
 export function mountSettings(root: HTMLElement, ctx: Ctx): () => void {
   root.innerHTML = `
     <section class="page">
       <header class="page-head">
         <div>
-          <h2>Settings</h2>
-          <p class="muted">Where WayerPC lives, what it serves, which build this is.</p>
+          <div class="eyebrow">Workspace preferences</div><h1>Settings</h1>
+          <p class="muted">Manage your data folder and check your connection and build details.</p>
         </div>
       </header>
       <div id="s-onboard" class="banner warn hidden"></div>
@@ -68,6 +68,7 @@ export function mountSettings(root: HTMLElement, ctx: Ctx): () => void {
   };
 
   ($("s-choose") as HTMLButtonElement).addEventListener("click", async () => {
+    if (!isWails()) { ctx.toast("Use the desktop app to change your data folder."); return; }
     const folder = await api.pickFolder("Choose where WayerPC keeps its data").catch(() => "");
     if (!folder) return;
     if (!(await ctx.confirm(`Use ${folder} for WayerPC data? Existing data moves with it.`))) return;
@@ -81,7 +82,7 @@ export function mountSettings(root: HTMLElement, ctx: Ctx): () => void {
   });
   ($("s-open") as HTMLButtonElement).addEventListener("click", async () => {
     const info = await api.getStorageInfo().catch(() => null);
-    if (info?.dataRoot) api.reveal(info.dataRoot).catch((e) => ctx.toast(String(e)));
+    if (info?.dataRoot) api.reveal(info.dataRoot).then(msg => { if (msg !== "ok") ctx.toast(msg); }).catch((e) => ctx.toast(String(e)));
   });
 
   paint();

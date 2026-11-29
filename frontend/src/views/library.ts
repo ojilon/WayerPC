@@ -1,231 +1,295 @@
-// Files view: Received ⇄ Imported catalog ⇄ Shared segments with sorting,
-// folder navigation (double-click), Organize button, and catalog Remove.
-// Refreshes on "catalog-changed".
-import { api, fmtDate, fmtMB, onEvent, type CatalogEntry, type Ctx, type FileItem } from "../api";
+import { api, fmtDate, onEvent, type Ctx, type FileItem, type Preview, type Segment } from "../api";
+import { bytes, esc, icon } from "../ui";
+import { fileArt, fileKind, folderArt, visiblePreviews } from "../previews";
 
-type Segment = "received" | "catalog" | "shared";
-type SortKey = "name" | "size" | "date";
+type Item = FileItem & { missing?: boolean };
+type Sort = "date" | "name" | "size";
+const labels = { received: "Received", shared: "Shared", catalog: "Imported catalog" };
+const join = (rel: string, name: string) => (rel ? `${rel}/${name}` : name);
+const count = (n: number, what: string) => `${n} ${what}${n === 1 ? "" : "s"}`;
+const prettyDir = (name: string) =>
+  ["images", "documents", "presentations"].includes(name) ? name[0].toUpperCase() + name.slice(1) : name;
+const dateFormat = new Intl.DateTimeFormat(undefined, {
+  month: "short",
+  day: "numeric",
+  year: "numeric",
+});
+const dateLabel = (iso: string) => {
+  const d = new Date(iso);
+  return !iso || Number.isNaN(d.valueOf()) ? "—" : dateFormat.format(d);
+};
+
+function empty(title: string, sub: string) {
+  return `<div class="empty"><span>${icon("library", 24)}</span><strong>${esc(title)}</strong><p>${esc(sub)}</p></div>`;
+}
+function folderSection(n: number, path: string) {
+  if (!n) return "";
+  return `<section class="folder-section">
+    <div class="section-head">
+      <h2>Folders <small>${String(n).padStart(2, "0")}</small></h2>
+      <span class="path-caption">${icon("library", 13)} ${esc(path)}/</span>
+    </div>
+    <div class="folder-grid"></div>
+  </section>`;
+}
+function filesSection(which: Segment, n: number, hasFolders: boolean) {
+  let listing: string;
+  if (n) {
+    listing = `<div class="file-list" role="table" aria-label="Files">
+      <div class="file-columns file-heading" role="row">
+        <span role="columnheader">File name</span><span class="type-col" role="columnheader">Type</span>
+        <span class="size-col" role="columnheader">Size</span>
+        <span class="date-col" role="columnheader">${which === "catalog" ? "Imported" : "Modified"}</span>
+        <span role="columnheader" class="sr-only">Actions</span>
+      </div></div>`;
+  } else if (which === "catalog") {
+    listing = empty("No imported files", "Use Import files to register files without copying them.");
+  } else if (hasFolders) {
+    listing = empty("No loose files", "Open a folder above to browse its contents.");
+  } else {
+    listing = empty(
+      "This folder is empty",
+      which === "received"
+        ? "Files sent from your phone appear here."
+        : "Files placed in this shared folder appear here.",
+    );
+  }
+  return `<section class="files-section"><div class="section-head">
+    <h2>${which === "catalog" ? "Catalog entries" : "Files"} <small>${String(n).padStart(2, "0")}</small></h2>
+    <label class="sort-label">${icon("sort", 15)} Sort by
+      <select id="f-sort" aria-label="Sort files by">
+        <option value="date">Newest</option><option value="name">Name</option><option value="size">Size</option>
+      </select>${icon("down", 11)}
+    </label></div>${listing}</section>`;
+}
 
 export function mountLibrary(root: HTMLElement, ctx: Ctx): () => void {
-  root.innerHTML = `
-    <section class="page">
-      <header class="page-head">
-        <div>
-          <h2>Files</h2>
-          <p class="muted">Uploads from the phone plus everything the catalog knows about.</p>
-        </div>
-        <div class="row">
-          <button id="f-organize" class="btn ghost" title="Sort loose files into images / documents / presentations">Organize</button>
-          <button id="f-refresh" class="btn ghost">Refresh</button>
-        </div>
-      </header>
-      <div class="card">
-        <div class="row between wrap">
-          <div class="seg" role="tablist">
-            <button data-seg="received" class="on">Received</button>
-            <button data-seg="catalog">Imported catalog</button>
-            <button data-seg="shared">Shared</button>
-          </div>
-          <label class="muted small">Sort
-            <select id="f-sort" class="input sm">
-              <option value="date">Newest</option>
-              <option value="name">Name</option>
-              <option value="size">Size</option>
-            </select>
-          </label>
-        </div>
-        <div id="f-crumb" class="crumb muted small pad-top hidden"></div>
-        <div id="f-hint" class="muted small pad-top"></div>
-      </div>
-      <div class="card grow-card"><div id="f-list" class="results file-list"></div></div>
-    </section>`;
+  root.innerHTML = `<section class="page library-page">
+    <header class="page-head"><div><div class="eyebrow">Storage workspace</div><h1>File library</h1><p class="muted">Browse, preview and organize your local files.</p></div>
+      <div class="row head-actions"><button id="f-refresh" class="btn ghost">${icon("refresh")} Refresh</button><button id="f-organize" class="btn primary" title="Organize this storage area by file type">${icon("organize")} Organize files</button></div>
+    </header>
+    <div class="library-tabs" aria-label="Library locations">${(["received", "shared", "catalog"] as Segment[]).map((s) => `<button data-seg="${s}">${icon(s)} ${labels[s]}</button>`).join("")}</div>
+    <div id="f-crumb" class="crumb" aria-label="Folder path"></div>
+    <div id="f-content" aria-busy="true"><div class="empty">Loading files…</div></div>
+    <dialog class="dialog preview-dialog" id="f-preview" aria-labelledby="preview-name"></dialog>
+  </section>`;
+  const $ = <T extends HTMLElement>(s: string) => root.querySelector<T>(s)!;
+  const content = $("#f-content"),
+    crumb = $("#f-crumb"),
+    organize = $<HTMLButtonElement>("#f-organize");
+  const dialog = $<HTMLDialogElement>("#f-preview");
+  let seg: Segment = "received",
+    rel = "",
+    sort: Sort = "date",
+    generation = 0;
+  let previews = visiblePreviews();
 
-  const $ = (id: string) => root.querySelector<HTMLElement>(`#${id}`)!;
-  const list = $("f-list") as HTMLElement;
-  const hint = $("f-hint") as HTMLElement;
-  const crumb = $("f-crumb") as HTMLElement;
-  const organizeBtn = $("f-organize") as HTMLButtonElement;
-  let seg: Segment = "received";
-  let sort: SortKey = "date";
-  /** Relative path under received/ or shared/ for folder navigation. */
-  let relPath = "";
-
-  const row = (title: string, sub: string, extra: string, missing: boolean, isDir = false) => {
-    const el = document.createElement("div");
-    el.className = isDir ? "file file-dir" : "file";
-    el.innerHTML = `
-      <div class="file-main">
-        <div class="file-name">${isDir ? "📁 " : ""}${escapeHtml(title)}${missing ? ' <span class="badge">missing on disk</span>' : ""}</div>
-        <div class="file-path muted small">${escapeHtml(sub)}</div>
-        ${extra ? `<div class="muted small">${escapeHtml(extra)}</div>` : ""}
-      </div>
-      <div class="row file-actions"></div>`;
-    return el;
-  };
-
-  const action = (parent: HTMLElement, label: string, fn: () => void, danger = false) => {
-    const b = document.createElement("button");
-    b.className = `btn ghost sm${danger ? " danger" : ""}`;
-    b.textContent = label;
-    b.addEventListener("click", (e) => {
-      e.stopPropagation();
-      fn();
-    });
-    parent.appendChild(b);
-  };
-
-  const paintCatalog = async () => {
-    relPath = "";
-    crumb.classList.add("hidden");
-    organizeBtn.classList.add("hidden");
-    const rows = await api.catalogList().catch(() => [] as CatalogEntry[]);
-    const sorted = sortRows(
-      rows.map((r) => ({ title: r.name, sub: r.path, size: r.sizeBytes, date: r.importedAt, ref: r, isDir: false })),
-      sort,
-    );
-    hint.textContent = `${rows.length} imported path(s) — used by /ask on the phone`;
-    list.innerHTML = rows.length === 0 ? `<div class="empty">Catalog is empty. Use Import to add files.</div>` : "";
-    for (const r of sorted) {
-      const el = row(r.title, r.sub, `${fmtMB(r.size)} · ${fmtDate(r.date)}`, r.ref.exists === false);
-      const acts = el.querySelector(".file-actions") as HTMLElement;
-      action(acts, "Reveal", () => api.reveal(r.ref.path).then(doneToast).catch(showErr));
-      action(
-        acts,
-        "Remove",
-        async () => {
-          if (!(await ctx.confirm(`Remove ${r.ref.name} from the catalog? (file stays on disk)`))) return;
-          await api.catalogRemove(r.ref.path).catch(showErr);
-          paint();
-        },
-        true,
-      );
-      list.appendChild(el);
-    }
-  };
-
-  const paintFiles = async (which: "received" | "shared") => {
-    organizeBtn.classList.remove("hidden");
-    const files = await api.listFolder(which, relPath).catch(() => [] as FileItem[]);
-    const mapped = files.map((f) => ({
-      title: f.name,
-      sub: f.path,
-      size: f.size,
-      date: f.modTime,
-      ref: f,
-      isDir: f.isDir,
-    }));
-    const dirs = mapped.filter((r) => r.isDir);
-    const fileRows = sortRows(
-      mapped.filter((r) => !r.isDir),
-      sort,
-    );
-    const sorted = [...dirs, ...fileRows];
-
-    const label = relPath ? `${which}/${relPath}` : `${which}/`;
-    hint.textContent = `${sorted.length} item(s) in ${label}`;
-
-    // Breadcrumb
-    if (relPath) {
-      crumb.classList.remove("hidden");
-      const parts = relPath.split(/[/\\]/).filter(Boolean);
-      let acc = "";
-      const bits: string[] = [`<a href="#" data-rel="">${which}</a>`];
-      for (const p of parts) {
-        acc = acc ? `${acc}/${p}` : p;
-        bits.push(`<a href="#" data-rel="${escapeHtml(acc)}">${escapeHtml(p)}</a>`);
+  function reveal(path: string) {
+    api
+      .reveal(path)
+      .then((msg) => {
+        if (msg !== "ok") ctx.toast(msg);
+      })
+      .catch((e) => ctx.toast(String(e)));
+  }
+  function location(folder: string) {
+    content.innerHTML = `<div class="empty">Loading files…</div>`;
+    rel = folder;
+    void paint();
+  }
+  function paintCrumb() {
+    crumb.replaceChildren();
+    crumb.hidden = !rel || seg === "catalog";
+    if (crumb.hidden) return;
+    const parts = rel.split("/");
+    let path = "";
+    for (const [i, name] of [labels[seg], ...parts].entries()) {
+      if (i) {
+        path = join(path, name);
+        crumb.insertAdjacentHTML("beforeend", icon("right", 11));
       }
-      crumb.innerHTML = bits.join(" <span class=\"sep\">›</span> ");
-      crumb.querySelectorAll("a").forEach((a) => {
-        a.addEventListener("click", (e) => {
-          e.preventDefault();
-          relPath = (a as HTMLElement).dataset.rel || "";
-          paint();
-        });
-      });
-    } else {
-      crumb.classList.add("hidden");
+      const to = path;
+      const b = document.createElement("button");
+      b.textContent = name;
+      b.disabled = i === parts.length;
+      b.onclick = () => location(to);
+      crumb.appendChild(b);
     }
-
-    list.innerHTML = sorted.length === 0 ? `<div class="empty">Nothing here yet.</div>` : "";
-    for (const r of sorted) {
-      const extra = r.isDir ? "folder" : `${fmtMB(r.size)} · ${fmtDate(r.date)}`;
-      const el = row(r.title, r.sub, extra, false, r.isDir);
-      const acts = el.querySelector(".file-actions") as HTMLElement;
-      if (r.isDir) {
-        action(acts, "Open", () => {
-          relPath = relPath ? `${relPath}/${r.title}` : r.title;
-          paint();
-        });
-        el.addEventListener("dblclick", () => {
-          relPath = relPath ? `${relPath}/${r.title}` : r.title;
-          paint();
-        });
-        el.style.cursor = "pointer";
-      } else {
-        action(acts, "Reveal", () => api.reveal(r.ref.path).then(doneToast).catch(showErr));
-      }
-      list.appendChild(el);
-    }
-  };
-
-  const doneToast = (msg: string) => {
-    if (msg !== "ok" && !msg.endsWith("(mock)")) ctx.toast(msg);
-  };
-  const showErr = (e: unknown) => ctx.toast(String(e));
-
-  const paint = () => {
-    list.innerHTML = `<div class="empty">Loading…</div>`;
-    if (seg === "catalog") void paintCatalog();
-    else void paintFiles(seg);
-  };
-
-  root.querySelectorAll<HTMLButtonElement>(".seg button").forEach((b) => {
-    b.addEventListener("click", () => {
-      root.querySelectorAll(".seg button").forEach((x) => x.classList.remove("on"));
-      b.classList.add("on");
-      seg = b.dataset.seg as Segment;
-      relPath = "";
-      paint();
+  }
+  function inspect(f: Item, p: Preview) {
+    dialog.innerHTML = `<div class="row between"><div class="eyebrow">File preview</div><button class="icon-btn close-dialog" aria-label="Close preview">${icon("close")}</button></div>
+      <h2 id="preview-name">${esc(f.name)}</h2><div class="inspect-content"></div>
+      <dl><dt>Location</dt><dd>${esc(f.path)}</dd><dt>Size</dt><dd>${bytes(f.size)}</dd><dt>${seg === "catalog" ? "Imported" : "Modified"}</dt><dd>${esc(fmtDate(f.modTime))}</dd></dl>
+      <button class="btn primary reveal-preview" ${f.missing ? "disabled" : ""}>${icon("reveal")} Reveal in folder</button>`;
+    const stage = dialog.querySelector<HTMLElement>(".inspect-content")!;
+    if (p.thumbnail) {
+      const img = new Image();
+      img.src = p.thumbnail;
+      img.alt = `Preview of ${f.name}`;
+      stage.append(img);
+    } else
+      stage.textContent =
+        p.excerpt ||
+        (f.missing ? "This file is missing on disk." : "No content preview available for this file.");
+    dialog.querySelector<HTMLButtonElement>(".close-dialog")!.onclick = () => dialog.close();
+    dialog.querySelector<HTMLButtonElement>(".reveal-preview")!.onclick = () => reveal(f.path);
+    if (!dialog.open) dialog.showModal();
+  }
+  async function paint() {
+    const id = ++generation,
+      which = seg,
+      here = rel;
+    previews.stop();
+    previews = visiblePreviews();
+    if (dialog.open) dialog.close();
+    root.querySelectorAll<HTMLButtonElement>("[data-seg]").forEach((b) => {
+      b.classList.toggle("on", b.dataset.seg === seg);
+      b.setAttribute("aria-pressed", String(b.dataset.seg === seg));
     });
-  });
-  ($("f-sort") as HTMLSelectElement).addEventListener("change", (e) => {
-    sort = (e.target as HTMLSelectElement).value as SortKey;
-    paint();
-  });
-  ($("f-refresh") as HTMLButtonElement).addEventListener("click", paint);
-
-  organizeBtn.addEventListener("click", async () => {
-    if (seg === "catalog") return;
-    organizeBtn.disabled = true;
+    organize.hidden = which === "catalog" || !!here;
+    paintCrumb();
+    content.setAttribute("aria-busy", "true");
+    content.inert = true;
+    let items: Item[];
     try {
-      const res =
-        seg === "received"
-          ? await api.organizeReceived()
-          : await api.organizeShared();
-      ctx.toast(`Organized: moved ${res.moved}, skipped ${res.skipped}`);
-      relPath = "";
-      paint();
+      items =
+        which === "catalog"
+          ? (await api.catalogList()).map((c) => ({
+              name: c.name,
+              path: c.path,
+              size: c.sizeBytes,
+              modTime: c.importedAt,
+              isDir: false,
+              missing: !c.exists,
+            }))
+          : await api.listFolder(which, here);
     } catch (e) {
-      showErr(e);
-    } finally {
-      organizeBtn.disabled = false;
+      if (id === generation) {
+        content.innerHTML = empty("Could not read this location", String(e));
+        content.inert = false;
+        content.setAttribute("aria-busy", "false");
+      }
+      return;
     }
-  });
-
-  const off = onEvent("catalog-changed", paint);
-  paint();
-  return () => off();
-}
-
-function sortRows<T extends { title: string; size: number; date: string }>(rows: T[], sort: SortKey): T[] {
-  const by = {
-    name: (a: T, b: T) => a.title.localeCompare(b.title),
-    size: (a: T, b: T) => b.size - a.size,
-    date: (a: T, b: T) => b.date.localeCompare(a.date),
-  }[sort];
-  return [...rows].sort(by);
-}
-
-function escapeHtml(s: string): string {
-  return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]!));
+    if (id !== generation) return;
+    const dirs = items.filter((f) => f.isDir).sort((a, b) => a.name.localeCompare(b.name));
+    const files = items
+      .filter((f) => !f.isDir)
+      .sort(
+        (a, b) =>
+          (sort === "size"
+            ? b.size - a.size
+            : sort === "date"
+              ? (Date.parse(b.modTime) || 0) - (Date.parse(a.modTime) || 0)
+              : 0) || a.name.localeCompare(b.name),
+      );
+    const key = (f: Item) => (which === "catalog" ? f.path : join(here, f.name));
+    content.innerHTML =
+      folderSection(dirs.length, here ? join(which, here) : which) +
+      filesSection(which, files.length, !!dirs.length);
+    const select = $<HTMLSelectElement>("#f-sort");
+    select.value = sort;
+    select.onchange = () => {
+      sort = select.value as Sort;
+      void paint();
+    };
+    const grid = root.querySelector(".folder-grid");
+    dirs.forEach((f, index) => {
+      const el = document.createElement("button");
+      el.className = "folder-entry";
+      el.title = `Open ${f.name}`;
+      el.innerHTML = `${folderArt(f.name, index)}<span class="folder-caption"><strong>${esc(prettyDir(f.name))}</strong>${icon("right", 14)}</span><span class="folder-detail">Folder</span>`;
+      el.onclick = () => location(key(f));
+      grid!.append(el);
+      previews.add(el, async () => {
+        const p = await api.preview(which, key(f));
+        if (id !== generation) return;
+        el.querySelector(".folder-stage")!.outerHTML = folderArt(f.name, index, p);
+        const detail = el.querySelector(".folder-detail")!;
+        detail.textContent = `${p.count}${p.more ? "+" : ""} item${p.count === 1 && !p.more ? "" : "s"}${p.children?.length ? "  ·  " + p.children[0] : ""}`;
+        el.title = `Open ${f.name}${p.children?.length ? " — " + p.children.join(", ") : ""}`;
+      });
+    });
+    const list = root.querySelector(".file-list");
+    for (const f of files) {
+      const el = document.createElement("div");
+      el.className = "file-columns file-row";
+      el.setAttribute("role", "row");
+      const kind = fileKind(f.name),
+        ext = f.name.includes(".") ? f.name.split(".").pop()!.toUpperCase() : "";
+      el.innerHTML = `<div class="file-identity" role="cell"><button class="inspect" aria-label="Preview ${esc(f.name)}">${fileArt(f.name)}<span class="file-copy"><strong>${esc(f.name)}</strong><small class="snippet ${f.missing ? "missing" : ""}"></small></span></button></div>
+        <span class="type-col" role="cell"><i class="type-tick ${kind.style}"></i>${kind.label}</span><span role="cell" class="size-col">${bytes(f.size)}</span><time role="cell" class="date-col">${esc(dateLabel(f.modTime))}</time>
+        <div class="file-actions" role="cell"><button class="icon-btn reveal" title="Reveal in folder" aria-label="Reveal ${esc(f.name)} in folder" ${f.missing ? "disabled" : ""}>${icon("reveal", 15)}</button>${which === "catalog" ? `<button class="icon-btn danger remove" title="Remove from catalog" aria-label="Remove ${esc(f.name)} from catalog">${icon("trash", 15)}</button>` : ""}</div>`;
+      const snippet = el.querySelector<HTMLElement>(".snippet")!;
+      snippet.textContent = f.missing
+        ? "Missing on disk"
+        : which === "catalog"
+          ? f.path
+          : `${ext || "Local"} file`;
+      el.querySelector<HTMLElement>(".inspect")!.title = f.path;
+      let pending: Promise<Preview> | undefined;
+      const load = (): Promise<Preview> =>
+        (pending ??= !f.missing
+          ? api.preview(which, key(f)).catch(() => ({ count: 0 }))
+          : Promise.resolve({ count: 0 }));
+      el.querySelector<HTMLButtonElement>(".inspect")!.onclick = async () => {
+        const p = await load();
+        if (generation === id) inspect(f, p);
+      };
+      el.querySelector<HTMLButtonElement>(".reveal")!.onclick = () => reveal(f.path);
+      const remove = el.querySelector<HTMLButtonElement>(".remove");
+      if (remove)
+        remove.onclick = async () => {
+          if (!(await ctx.confirm(`Remove ${f.name} from the catalog? The file stays on disk.`))) return;
+          try {
+            await api.catalogRemove(f.path);
+            ctx.toast("Removed from catalog");
+          } catch (e) {
+            ctx.toast(String(e));
+          }
+        };
+      list!.append(el);
+      previews.add(el, async () => {
+        const p = await load();
+        if (generation !== id) return;
+        el.querySelector(".file-thumb")!.outerHTML = fileArt(f.name, p);
+        if (p.excerpt) snippet.textContent = p.excerpt;
+      });
+    }
+    content.inert = false;
+    content.setAttribute("aria-busy", "false");
+  }
+  root.querySelectorAll<HTMLButtonElement>("[data-seg]").forEach(
+    (b) =>
+      (b.onclick = () => {
+        seg = b.dataset.seg as Segment;
+        location("");
+      }),
+  );
+  $("#f-refresh").onclick = () => {
+    void paint();
+  };
+  organize.onclick = async () => {
+    if (seg === "catalog") return;
+    organize.disabled = true;
+    try {
+      const r = await (seg === "received" ? api.organizeReceived() : api.organizeShared());
+      ctx.toast(
+        `${count(r.moved, "file")} moved · ${count(r.duplicates, "duplicate")} merged · ${r.skipped} skipped`,
+      );
+    } catch (e) {
+      ctx.toast(String(e));
+    } finally {
+      organize.disabled = false;
+      if (organize.isConnected) void paint();
+    }
+  };
+  const off = onEvent("catalog-changed", () => void paint());
+  void paint();
+  return () => {
+    generation++;
+    previews.stop();
+    if (dialog.open) dialog.close();
+    off();
+  };
 }

@@ -11,7 +11,7 @@ const ver = JSON.parse(readFileSync(join(root, "version.json"), "utf-8"));
 export default defineConfig({
   base: "./",
   build: { outDir: "dist", emptyOutDir: true, target: "es2020" },
-  server: { port: 5173, strictPort: true },
+  server: { port: 5173, strictPort: true, allowedHosts: [".e2b.app"] },
   define: {
     __APP_VERSION__: JSON.stringify(ver.version),
     __APP_NAME__: JSON.stringify(ver.appName),

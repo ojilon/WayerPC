@@ -1,20 +1,19 @@
 // Import view: search user storage, tick hits, or browse via OS dialogs.
 // Selected paths are REGISTERED in SQLite — never copied.
-import { api, type Ctx, type SearchHit } from "../api";
+import { api, isWails, type Ctx, type SearchHit } from "../api";
 
 export function mountImport(root: HTMLElement, ctx: Ctx): () => void {
   root.innerHTML = `
     <section class="page">
       <header class="page-head">
         <div>
-          <h2>Import library</h2>
-          <p class="muted">Search documents and drives (system files and AppData are skipped).
-          Selected items are recorded in the catalog — they are not copied.</p>
+          <div class="eyebrow">Catalog workspace</div><h1>Import files</h1>
+          <p class="muted">Find files on your device and register them in the catalog without copying them.</p>
         </div>
       </header>
       <div class="card">
         <div class="searchbar">
-          <input id="i-q" class="input grow" placeholder="File or folder name…" />
+          <input id="i-q" class="input grow" aria-label="File or folder name" placeholder="File or folder name…" />
           <button id="i-go" class="btn primary">Search</button>
           <button id="i-files" class="btn ghost">Browse files</button>
           <button id="i-folder" class="btn ghost">Browse folder</button>
@@ -22,7 +21,7 @@ export function mountImport(root: HTMLElement, ctx: Ctx): () => void {
         <div id="i-status" class="muted small pad-top">Type a name and hit Search.</div>
       </div>
       <div class="card grow-card">
-        <div class="row between">
+        <div class="row between wrap">
           <b>Results</b>
           <div class="row">
             <button id="i-all" class="btn ghost sm">Select all</button>
@@ -104,10 +103,12 @@ export function mountImport(root: HTMLElement, ctx: Ctx): () => void {
     if (e.key === "Enter") search();
   });
   ($("i-files") as HTMLButtonElement).addEventListener("click", async () => {
+    if (!isWails()) { ctx.toast("Use the desktop app to browse local files. Try searching for notes in this preview."); return; }
     const paths = await api.pickFiles().catch(() => null);
     if (paths?.length) doImport(paths);
   });
   ($("i-folder") as HTMLButtonElement).addEventListener("click", async () => {
+    if (!isWails()) { ctx.toast("Folder browsing is available in the desktop app."); return; }
     const folder = await api.pickFolder("Choose a folder to import").catch(() => "");
     if (folder) {
       try {

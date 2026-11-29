@@ -38,7 +38,7 @@ data in `data\` (`shared/`, `received/`, SQLite catalog).
 - **Stack** — pure-Go backend (`internal/`), Wails + Vite + TypeScript frameless frontend (`frontend/`). No Python, no C++/DLLs.
 - **Console** — server status, traffic stats, filterable/pausable live log.
 - **Import** — search user storage (system paths skipped), tick results, or browse via OS dialogs. Paths are registered, never copied.
-- **Files** — Received ⇄ Imported catalog ⇄ Shared segments, sorting, reveal-in-Explorer, missing-on-disk badges.
+- **File library** — browse Received, Shared, and the imported catalog. Folder covers show a sample of their immediate contents; file rows show compact previews. Select a file for an excerpt, thumbnail, metadata, or Reveal in folder.
 - **Settings** — choose/relocate the data folder, server address, version. First run shows onboarding when no data folder exists yet.
 - **SQLite catalog** — `Data/wayerpc.db` (migrates the old `imports.db` automatically). `/ask` and query-style `/upload` use the 20%-similarity rule.
 - **Versioning** — edit `version.json` before building; Go, frontend, and the installer all derive from it (`node scripts/sync-version.mjs`).
@@ -74,6 +74,29 @@ No integer size → catalog search only (related imported names, same 20% rule).
 | `shared/` | Optional drop folder still searched by `/ask` |
 | `received/` | Files the phone uploaded |
 | `Data/wayerpc.db` | SQLite catalog of imported paths + settings |
+
+### Organizing and previews
+
+New phone uploads go straight to `received/images/`, `received/documents/`, or
+`received/presentations/` according to their extension (case-insensitive).
+Other types stay at the top level. **Organize files** works on the selected
+Received or Shared area only: it sorts loose files and corrects misfiled items
+immediately inside those three categories. It does not flatten personal
+subfolders, move files between areas, or process hidden/unfinished files.
+
+On a name collision, WayerPC compares size and a streaming SHA-256 digest.
+Identical content reuses the existing file; different content gets a free
+numbered name without overwriting either version. Organize also checks old
+`name_1.ext` … `name_999.ext` copies against their existing filename family.
+It does not deduplicate unrelated names across your disk. Existing catalog
+references follow moves; organizing is not an import.
+
+Previews are local, read-only, and loaded as rows come into view. JPEG, PNG
+and GIF get small thumbnails; text, Markdown, CSV, and supported Office and
+OpenDocument files get text excerpts. Other formats (including PDF), missing
+files, and media over the preview limits (16 MiB / 16 megapixels for images,
+8 MiB for Office archives) keep a type icon. No original
+document is embedded or executed to generate a preview.
 
 ---
 

@@ -41,7 +41,7 @@ func main() {
 		Frameless: true, // custom titlebar in frontend/src (frameless design)
 		StartHidden:       false,
 		HideWindowOnClose: false,
-		BackgroundColour:  &options.RGBA{R: 15, G: 20, B: 25, A: 1},
+		BackgroundColour:  &options.RGBA{R: 252, G: 251, B: 248, A: 255},
 		AssetServer: &assetserver.Options{
 			Assets: assets,
 		},
@@ -53,7 +53,7 @@ func main() {
 		Windows: &windows.Options{
 			WebviewIsTransparent: false,
 			WindowIsTranslucent:  false,
-			Theme:                windows.Dark,
+			Theme:                windows.Light,
 		},
 	})
 	if err != nil {

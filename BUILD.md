@@ -8,7 +8,7 @@ The old Python/C++ implementation lives under `legacy/` for reference only.
 
 | Tool | Check | Notes |
 |------|-------|-------|
-| Go ≥ 1.23 | `go version` | backend + exe |
+| Go ≥ 1.27 | `go version` | backend + exe |
 | Node 20+ | `node --version` | Vite build |
 | pnpm | `pnpm.cmd --version` | see ExecutionPolicy note below |
 | Wails CLI v2 | `wails version` | `go install github.com/wailsapp/wails/v2/cmd/wails@latest` |
